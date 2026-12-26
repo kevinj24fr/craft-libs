@@ -440,8 +440,12 @@ fn numbered_equation(t: &FTable) -> Option<(&str, String, Vec<Inline>)> {
         return None;
     }
     let mut number = String::new();
-    for i in shown(last)? {
+    shown(last)?;
+    let [FBlock::Para(p)] = last.blocks.as_slice() else { return None };
+    // With its spaces: "(1 2)" is no number.
+    for i in &p.inlines {
         match i {
+            Inline::Anchor(_) | Inline::AnchorEnd(_) => {}
             Inline::Text(t, _) => number.push_str(t),
             Inline::Field { result, .. } => number.push_str(result),
             _ => return None,

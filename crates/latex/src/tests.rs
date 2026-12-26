@@ -396,6 +396,11 @@ fn a_numbered_equation_keeps_what_its_cells_hold() {
         p.props.borders = Some(craft_wordmodel::props::Borders { bottom: Some(line), ..Default::default() });
     });
     assert!(ruled.contains("tabular"), "{ruled}");
+    // "(" and "1)" with a bold space between them: no number.
+    let spaced = edit(2, &|p| {
+        p.insert_text(1, " ", &craft_wordmodel::CharProps { bold: Some(true), ..Default::default() }).unwrap();
+    });
+    assert!(spaced.contains("tabular"), "{spaced}");
     let noted = edit(2, &|p| {
         let eq = InlineObject::Equation { linear: "x".into(), display: false, math: Default::default() };
         p.insert_object(p.len(), eq, &Default::default()).unwrap();

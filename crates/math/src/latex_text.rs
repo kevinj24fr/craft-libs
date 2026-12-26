@@ -511,9 +511,14 @@ fn shows_nothing(t: &[MTok], mut pos: usize) -> bool {
             MTok::Char(c) if c.is_whitespace() => pos += 1,
             MTok::Cmd(name) if name == "label" => {
                 pos += 1;
-                // Its name, up to the brace closing it: a label holds no group.
-                while t.get(pos).is_some_and(|x| *x != MTok::Close) {
+                while matches!(t.get(pos), Some(MTok::Char(c)) if c.is_whitespace()) {
                     pos += 1;
+                }
+                // Its name, up to the brace closing it (a label holds no group), or one character.
+                if t.get(pos) == Some(&MTok::Open) {
+                    while t.get(pos).is_some_and(|x| *x != MTok::Close) {
+                        pos += 1;
+                    }
                 }
                 pos += 1;
             }
@@ -530,6 +535,9 @@ fn has_rows(t: &[MTok]) -> bool {
         match tok {
             MTok::Cmd(name) if name == "begin" => inner = inner.saturating_add(1),
             MTok::Cmd(name) if name == "end" => inner = inner.saturating_sub(1),
+            // A group may break its own lines (`\substack{i\\j}`).
+            MTok::Open => inner = inner.saturating_add(1),
+            MTok::Close => inner = inner.saturating_sub(1),
             MTok::Cmd(name) => return inner == 0 && matches!(name.as_str(), "\\" | "cr"),
             _ => {}
         }
@@ -689,7 +697,10 @@ mod tests {
             (r"a \tag{1} \\ b", "a b"),
             (r"a&=b \tag{1}\\c&=d \tag{2}", "a =b c =d"),
             (r"x=1 \tag{2}\label{eq:x} ", "x=1 #(2)"),
+            (r"x=1 \tag{2}\label {eq:x}", "x=1 #(2)"),
+            (r"x=1 \tag{2}\label x + y", "x=1 + y"),
             (r"x \tag*{A}", "x"),
+            (r"\sum_{\substack{i\\j}} x \tag{4}", r"∑_(\substack i j) x #(4)"),
             (r"\begin{matrix}a\\b\end{matrix} \tag{3}", "a b #(3)"),
             (r"x_{i}^{2}", "x_i^2"),
             (r"x^{10}", "x^10"),
