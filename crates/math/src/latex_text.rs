@@ -343,7 +343,8 @@ fn linear_to_latex_at(linear: &str, depth: usize) -> String {
             // What an n-ary operator works on starts here (`∑_(i=1)^n▒i`), or a pre-script's base:
             // TeX needs no mark for it, and has no character for this one. `▒()` is an empty one.
             '▒' => {
-                if chars.get(i + 1) == Some(&'(') && chars.get(i + 2) == Some(&')') {
+                // One with a script (`▒()^2`) stays, as what the script is on.
+                if chars.get(i + 1) == Some(&'(') && chars.get(i + 2) == Some(&')') && !matches!(chars.get(i + 3), Some('^' | '_')) {
                     i += 2;
                 }
             }
@@ -644,6 +645,7 @@ mod tests {
             ("∫▒x", r"\int x"),
             ("∫▒()f(x)", r"\int f(x)"),
             ("∑▒(a+b)", r"\sum(a+b)"),
+            ("∑^n▒()^2", r"\sum^n()^2"),
             ("_1^n▒Y", "_1^nY"),
         ] {
             assert_eq!(linear_to_latex(linear), tex, "{linear}");
