@@ -598,8 +598,19 @@ fn math_seq(t: &[MTok], pos: &mut usize, depth: usize, in_opt: bool) -> String {
                     "!" | "limits" | "nolimits" | "nonumber" | "notag" => {}
                     "\\" | "cr" => o.push(' '),
                     "{" | "}" | "%" | "#" | "&" | "$" | "_" => o.push_str(name),
-                    "label" | "tag" => {
+                    "label" => {
                         let _ = math_arg(t, pos, depth);
+                    }
+                    // The number of the whole equation, at its end: the linear format's `#(1)`.
+                    // A row's own number inside an `align` has no place there and is left out.
+                    "tag" => {
+                        let starred = t.get(*pos) == Some(&MTok::Char('*'));
+                        *pos += usize::from(starred);
+                        let number = math_arg(t, pos, depth);
+                        let last = t.get(*pos..).is_none_or(|rest| rest.iter().all(|x| matches!(x, MTok::Char(c) if c.is_whitespace())));
+                        if depth == 0 && last && !number.trim().is_empty() {
+                            o.push_str(&if starred { format!("#{}", number.trim()) } else { format!("#({})", number.trim()) });
+                        }
                     }
                     n if MATH_FUNCTIONS.contains(&n) => {
                         o.push_str(n);
@@ -631,6 +642,9 @@ mod tests {
     fn math_conversions() {
         for (tex, linear) in [
             (r"\frac{1}{2}", "1/2"),
+            (r"a+b \tag{1.2}", "a+b #(1.2)"),
+            (r"a+b \tag*{(A)}", "a+b #(A)"),
+            (r"a \tag{1} \\ b", "a b"),
             (r"x_{i}^{2}", "x_i^2"),
             (r"x^{10}", "x^10"),
             (r"e^{i\pi}", "e^(iπ)"),
