@@ -1,5 +1,5 @@
 use super::{Align, Cell, Document, FBlock, FTable, Fmt, Inline, Kind, Para, Rgb, model};
-use craft_math::latex_text::linear_to_latex;
+use craft_math::latex_text::{equation_number, linear_to_latex};
 
 /// Text width of the exported article in points (`\linewidth` when reading widths).
 pub(super) const LINE_WIDTH: f32 = 345.0;
@@ -266,7 +266,7 @@ impl Writer {
                     // A number typed in the equation (`a=b#(1)`).
                     if *display
                         && !self.in_cell
-                        && let Some((equation, number)) = linear.rsplit_once('#').and_then(|(e, n)| Some((e, plain_number(n)?)))
+                        && let Some((equation, number)) = linear.rsplit_once('#').and_then(|(e, n)| Some((e, equation_number(n)?)))
                     {
                         o.push('\n');
                         o.push_str(&tagged(equation, number));
@@ -333,9 +333,14 @@ impl Writer {
     }
 
     pub(super) fn table(&mut self, t: &FTable) {
-        if let Some((linear, number)) = numbered_equation(t).filter(|_| !self.in_cell) {
+        if let Some((linear, number, anchors)) = numbered_equation(t).filter(|_| !self.in_cell) {
             self.uses.math = true;
-            self.out.push_str(&tagged(linear, number));
+            let anchors = self.inlines(&anchors);
+            self.out.push_str(&anchors);
+            if !anchors.is_empty() {
+                self.out.push('\n');
+            }
+            self.out.push_str(&tagged(linear, &number));
             self.out.push('\n');
             return;
         }
@@ -418,36 +423,56 @@ impl Writer {
     }
 }
 
-/// The equation and the number, without its parentheses, of a table that only sets a display
-/// equation beside its number: one row with an empty cell, the equation, and `(2)` or `(1.2)`.
-fn numbered_equation(t: &FTable) -> Option<(&str, String)> {
+/// The equation, the number without its parentheses, and the bookmarks on them, of a table that
+/// only sets a display equation beside its number: one row with an empty cell, the equation, and
+/// `(2)` or `(1.2)`.
+fn numbered_equation(t: &FTable) -> Option<(&str, String, Vec<Inline>)> {
     let [row] = t.rows.as_slice() else { return None };
     let [first, middle, last] = row.as_slice() else { return None };
-    let empty = |c: &Cell| c.blocks.iter().all(|b| matches!(b, FBlock::Para(p) if p.is_empty()));
-    if !empty(first) {
+    let mut anchors = Vec::new();
+    let mut shown = |c| shown_inlines(c, &mut anchors);
+    if !shown(first)?.is_empty() {
         return None;
     }
-    let [FBlock::Para(p)] = middle.blocks.as_slice() else { return None };
-    let shown = |i: &&Inline| !matches!(i, Inline::Anchor(_) | Inline::AnchorEnd(_)) && !matches!(i, Inline::Text(t, _) if t.trim().is_empty());
-    let mut shown = p.inlines.iter().filter(shown);
+    let [Inline::Equation { linear, display: true }] = shown(middle)?.as_slice() else { return None };
     // A `#` in the linear format numbers the equation itself: it has its number already.
-    let (Some(Inline::Equation { linear, display: true }), None) = (shown.next(), shown.next()) else { return None };
     if linear.contains('#') {
         return None;
     }
-    Some((linear.as_str(), plain_number(&last.text())?))
+    let mut number = String::new();
+    for i in shown(last)? {
+        match i {
+            Inline::Text(t, _) => number.push_str(t),
+            Inline::Field { result, .. } => number.push_str(result),
+            _ => return None,
+        }
+    }
+    let number = equation_number(&number)?.to_string();
+    Some((linear.as_str(), number, anchors))
 }
 
-/// The `2` or `1.2` of an equation number `(2)` or `(1.2)`; `None` for other text.
-fn plain_number(text: &str) -> Option<String> {
-    let number = text.trim().strip_prefix('(')?.strip_suffix(')')?;
-    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '\u{2013}' | '\u{2014}');
-    (!number.is_empty() && number.len() <= 40 && number.chars().all(plain)).then(|| number.to_string())
+/// What the one ordinary paragraph of `c` shows, its bookmarks added to `anchors`; `None` for a
+/// cell with anything else in it.
+fn shown_inlines<'a>(c: &'a Cell, anchors: &mut Vec<Inline>) -> Option<Vec<&'a Inline>> {
+    let [FBlock::Para(p)] = c.blocks.as_slice() else { return None };
+    if p.kind != Kind::Normal || p.list.is_some() || c.picture.is_some() {
+        return None;
+    }
+    let mut shown = Vec::new();
+    for i in &p.inlines {
+        match i {
+            Inline::Anchor(_) => anchors.push(i.clone()),
+            Inline::AnchorEnd(_) => {}
+            Inline::Text(t, _) if t.trim().is_empty() => {}
+            i => shown.push(i),
+        }
+    }
+    Some(shown)
 }
 
 /// A display equation with its number, which LaTeX shows in parentheses at the margin.
-fn tagged(linear: &str, number: String) -> String {
-    format!("\\begin{{equation}}\n{} \\tag{{{}}}\n\\end{{equation}}\n", linear_to_latex(linear.trim_end()), escape_text(&number))
+fn tagged(linear: &str, number: &str) -> String {
+    format!("\\begin{{equation}}\n{} \\tag{{{}}}\n\\end{{equation}}\n", linear_to_latex(linear.trim_end()), escape_text(number))
 }
 
 fn hex(c: Rgb) -> String {

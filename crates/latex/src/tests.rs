@@ -372,6 +372,37 @@ fn a_numbered_equation_is_not_a_table() {
     assert!(export(&back).contains("\\begin{equation}\na+b \\tag{1.2}\n\\end{equation}"), "{}", export(&back));
 }
 
+/// A bookmark on the equation or its number stays a link target; a picture beside the number and
+/// a rule in the empty cell keep the table.
+#[test]
+fn a_numbered_equation_keeps_what_its_cells_hold() {
+    use craft_wordmodel::para::InlineObject;
+    let edit = |cell: usize, f: &dyn Fn(&mut craft_wordmodel::Paragraph)| {
+        let mut d = table_of(&["", "=a+b", "(1)"]);
+        let craft_wordmodel::Block::Table(t) = std::sync::Arc::make_mut(&mut d.body[0]) else { panic!() };
+        let craft_wordmodel::Block::Para(p) = std::sync::Arc::make_mut(&mut t.rows[0].cells[cell].blocks[0]) else { panic!() };
+        f(p);
+        export(&d)
+    };
+    for cell in [1, 2] {
+        let tex = edit(cell, &|p| {
+            p.insert_object(p.len(), InlineObject::BookmarkEnd { name: "eq".into() }, &Default::default()).unwrap();
+            p.insert_object(0, InlineObject::BookmarkStart { name: "eq".into() }, &Default::default()).unwrap();
+        });
+        assert!(tex.contains("\\hypertarget{eq}{}\n\\begin{equation}\na+b \\tag{1}"), "{tex}");
+    }
+    let ruled = edit(0, &|p| {
+        let line = craft_wordmodel::props::Border::single(1.0);
+        p.props.borders = Some(craft_wordmodel::props::Borders { bottom: Some(line), ..Default::default() });
+    });
+    assert!(ruled.contains("tabular"), "{ruled}");
+    let noted = edit(2, &|p| {
+        let eq = InlineObject::Equation { linear: "x".into(), display: false, math: Default::default() };
+        p.insert_object(p.len(), eq, &Default::default()).unwrap();
+    });
+    assert!(noted.contains("tabular"), "{noted}");
+}
+
 /// Any other table stays one: with something in the first cell, no number, words in parentheses,
 /// or an equation that has a number of its own.
 #[test]
